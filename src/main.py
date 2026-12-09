@@ -32,7 +32,7 @@ from pymobiledevice3.usbmux import list_devices
 from pymobiledevice3.cli.mounter import auto_mount
 from pymobiledevice3.lockdown import create_using_usbmux, get_mobdev2_lockdowns
 from pymobiledevice3.services.amfi import AmfiService
-from pymobiledevice3.exceptions import DeviceHasPasscodeSetError, PasscodeRequiredError, PasswordRequiredError
+from pymobiledevice3.exceptions import PasscodeRequiredError, PasswordRequiredError
 from pymobiledevice3.services.dvt.instruments.dvt_provider import DvtProvider
 from pymobiledevice3.services.dvt.instruments.location_simulation import LocationSimulation
 from pymobiledevice3.remote.remote_service_discovery import RemoteServiceDiscoveryService
@@ -535,19 +535,13 @@ def check_developer_mode(udid, connection_type):
     return None
 
 
-async def _developer_mode_action(device_id, action):
+async def _reveal_developer_mode(device_id):
     client = await create_using_usbmux(serial=device_id, connection_type="USB", autopair=True)
     try:
         service = AmfiService(client)
         if await client.get_developer_mode_status():
             return {"success": True, "enabled": True}
         await service.reveal_developer_mode_option_in_ui()
-        if action == "enable":
-            try:
-                await service.enable_developer_mode(enable_post_restart=False)
-                return {"success": True, "restart_required": True}
-            except DeviceHasPasscodeSetError:
-                return {"success": True, "manual_required": True}
         return {"success": True, "manual_required": True}
     finally:
         try:
@@ -557,8 +551,7 @@ async def _developer_mode_action(device_id, action):
 
 
 @app.route('/reveal_developer_mode', methods=['POST'])
-@app.route('/enable_developer_mode', methods=['POST'])
-def enable_developer_mode_route():
+def reveal_developer_mode_route():
     data = request.get_json(silent=True) or {}
     device_id = data.get("udid")
     if not isinstance(device_id, str) or not device_id or connection_type != "USB" or device_id != udid:
@@ -567,8 +560,7 @@ def enable_developer_mode_route():
     if not stable:
         return jsonify({"error": "USB 裝置尚未就緒，請解鎖手機並重新連接。"}), 503
     try:
-        action = "reveal" if request.path == "/reveal_developer_mode" else "enable"
-        return jsonify(asyncio.run(asyncio.wait_for(_developer_mode_action(device_id, action), timeout=30)))
+        return jsonify(asyncio.run(asyncio.wait_for(_reveal_developer_mode(device_id), timeout=30)))
     except Exception:
         logger.exception("Developer Mode action failed")
         return jsonify({"error": "無法處理開發者模式。請解鎖 iPhone、確認信任此電腦後再試。"}), 503
