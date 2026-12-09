@@ -535,91 +535,43 @@ def check_developer_mode(udid, connection_type):
     return None
 
 
-def enable_developer_mode(udid, connection_type):
-    """Enable Developer Mode using the async pymobiledevice3 API."""
-    check_pair_record(udid)
-
-    logger.info(f"Connection Type: {connection_type}")
-    logger.info("Enable Developer Mode")
-    home = get_home_folder()
-    logger.info(f"Pair Record Home: {home}")
-
-    if connection_type == "Network":
-        if pair_record is None:
-            logger.error("Network: No Pair Record Found. Please use a USB cable first to create a pair record")
-            return False, "No Pair Record Found. Please use a USB cable first to create a pair record"
-        return False, "Developer Mode must be enabled once over USB"
-
-    async def _enable():
-        lockdown = await create_using_usbmux(
-            serial=udid,
-            connection_type=connection_type,
-            autopair=True,
-            pairing_records_cache_folder=home,
-        )
-        try:
-            await AmfiService(lockdown).enable_developer_mode()
-            logger.info("Enable complete, mount developer image...")
-        except DeviceHasPasscodeSetError:
-            raise
-        finally:
-            try:
-                await lockdown.close()
-            except Exception:
-                pass
-
-        # Developer Mode changes may reboot the phone. Open a fresh connection
-        # for DDI mounting after the reboot.
-        await _mount_developer_image_async()
-
+async def _developer_mode_action(device_id, action):
+    client = await create_using_usbmux(serial=device_id, connection_type="USB", autopair=True)
     try:
-        asyncio.run(_enable())
-        return True, None
-    except DeviceHasPasscodeSetError:
-        error_message = (
-            'Error: Device has a passcode set\n\n'
-            'Please temporarily remove the passcode and run DPort again to enable Developer Mode\n\n'
-            'Go to "Settings - Face ID & Passcode"\n'
-        )
-        logger.error(error_message)
-        return False, error_message
-    except Exception as e:
-        logger.exception(f"Developer Mode enable failed: {e}")
-        return False, str(e)
+        service = AmfiService(client)
+        if await client.get_developer_mode_status():
+            return {"success": True, "enabled": True}
+        await service.reveal_developer_mode_option_in_ui()
+        if action == "enable":
+            try:
+                await service.enable_developer_mode(enable_post_restart=False)
+                return {"success": True, "restart_required": True}
+            except DeviceHasPasscodeSetError:
+                return {"success": True, "manual_required": True}
+        return {"success": True, "manual_required": True}
+    finally:
+        try:
+            await client.close()
+        except Exception:
+            pass
 
 
+@app.route('/reveal_developer_mode', methods=['POST'])
 @app.route('/enable_developer_mode', methods=['POST'])
 def enable_developer_mode_route():
+    data = request.get_json(silent=True) or {}
+    device_id = data.get("udid")
+    if not isinstance(device_id, str) or not device_id or connection_type != "USB" or device_id != udid:
+        return jsonify({"error": "請先選擇並透過 USB 連接裝置。"}), 400
+    stable, _ = wait_for_usb_device_stable(device_id)
+    if not stable:
+        return jsonify({"error": "USB 裝置尚未就緒，請解鎖手機並重新連接。"}), 503
     try:
-        global udid
-        data = request.get_json()
-
-        # Extract the udid from the request
-        udid = data.get('udid', None)
-
-        if connection_type == "Network":
-            return jsonify({
-                'error': (
-                'Developer Mode must be enabled once over USB. '
-                'Reconnect the Apple device by USB, then enable Developer Mode, then use Wi-Fi.'
-            )
-            })
-        success, error_message = enable_developer_mode(udid, connection_type)
-
-        if success:
-            # Return a success response with any additional data needed
-            return jsonify({'success': True, 'udid': udid})
-        else:
-            return jsonify({'error': error_message})
-
-    except Exception as e:
-        error_message = str(e)
-        if "PasswordProtected" in error_message:
-            return jsonify({
-                'error': PASSWORD_PROTECTED_LOCATION_MESSAGE,
-                'error_type': 'PasswordProtected'
-            }), 423
-        return jsonify({'error': error_message})
+        action = "reveal" if request.path == "/reveal_developer_mode" else "enable"
+        return jsonify(asyncio.run(asyncio.wait_for(_developer_mode_action(device_id, action), timeout=30)))
+    except Exception:
+        logger.exception("Developer Mode action failed")
+        return jsonify({"error": "無法處理開發者模式。請解鎖 iPhone、確認信任此電腦後再試。"}), 503
 
 
 @app.route('/device_disconnected', methods=['POST'])
