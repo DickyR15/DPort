@@ -1,0 +1,43 @@
+name: Repair historical release notes
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/repair-release-notes.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  repair:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Repair only affected release descriptions
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        shell: python
+        run: |
+          import re, json, os, subprocess
+          def extract(body):
+              start = re.search(r'^DPort[ \t]+\d+\.\d+\.\d+[^\r\n]*\r?$', body, re.M)
+              if not start:
+                  return body
+              end = re.search(r'^## 📦 下載\r?$', body[start.end():], re.M)
+              if not end:
+                  raise ValueError("Missing download heading")
+              return body[:start.start()].rstrip() + "\n\n" + body[start.end()+end.start():]
+          for newline in ("\n", "\r\n"):
+              sample = newline.join(["current", "DPort 6.9.4", "old", "## 📦 下載", "files"])
+              assert extract(sample) == "current\n\n## 📦 下載" + newline + "files" or extract(sample) == "current\n\n## 📦 下載\r\nfiles"
+          repo = os.environ["REPO"]
+          tags = ["v6.9.5", "v6.9.6", "v6.9.7", "v6.9.8", "v6.9.9", "v7.0.0", "v7.0.1"]
+          changes = []
+          for tag in tags:
+              release = json.loads(subprocess.check_output(["gh","api",f"repos/{repo}/releases/tags/{tag}"]))
+              assert not release["draft"] and not release["prerelease"]
+              body = release["body"]
+              updated = extract(body)
+              changes.append((tag, release["id"], body, updated))
+          for tag, rid, body, updated in changes:
+              if body != updated:
+                  subprocess.run(["gh","api","--method","PATCH",f"repos/{repo}/releases/{rid}","--input","-"],input=json.dumps({"body":updated}),text=True,check=True,stdout=subprocess.DEVNULL)
+              print(tag, "verified" if body == updated else "repaired")
