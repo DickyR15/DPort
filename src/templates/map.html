@@ -7721,7 +7721,7 @@ function setLocationArrows() {
       });
     }
 
-async function continueAfterDeveloperModeRequired(action = 'reveal') {
+async function continueAfterDeveloperModeRequired() {
     const button = document.getElementById('connectButton');
     const status = document.getElementById('connectText');
     const spinner = document.getElementById('spinner');
@@ -7730,7 +7730,7 @@ async function continueAfterDeveloperModeRequired(action = 'reveal') {
         if (status) status.innerText = '正在處理開發者模式……';
         if (spinner) spinner.style.display = 'inline-block';
         if (button) button.disabled = true;
-        const response = await fetch(action === 'enable' ? '/enable_developer_mode' : '/reveal_developer_mode', {
+        const response = await fetch('/reveal_developer_mode', {
             method: 'POST',
             headers: {'Content-Type': 'application/json'},
             body: JSON.stringify({udid: device.Identifier})
@@ -7740,8 +7740,6 @@ async function continueAfterDeveloperModeRequired(action = 'reveal') {
             showAlertOrModal(data.error || '無法處理開發者模式，請重新連接裝置。');
         } else if (data.enabled) {
             displayToast('開發者模式已啟用，請重新連接裝置。');
-        } else if (data.restart_required) {
-            showAlertOrModal('已送出啟用請求。請等待 iPhone 重新啟動，解鎖並確認開發者模式，再按連接裝置。');
         } else {
             showAlertOrModal('已送出顯示開發者模式的請求。請重新開啟 iPhone 的設定 → 隱私權與安全性 → 開發者模式，啟用並重新啟動。保留鎖定密碼即可。完成後請重新連接裝置。');
         }
@@ -8032,11 +8030,10 @@ async function continueAfterDeveloperModeRequired(action = 'reveal') {
             </div>
             <div class="modal-body">
                 <p>尚未啟用開發者模式。</p>
-                <p>若 iPhone 設定中找不到此選項，請先使用「顯示開發者模式」。也可以請求啟用，裝置可能重新啟動，仍須在手機上確認。</p>
+                <p>若 iPhone 設定中找不到開發者模式，DPort 可以協助顯示此選項，無須移除裝置鎖定密碼。</p>
             </div>
             <div class="modal-footer justify-content-center">
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="continueAfterDeveloperModeRequired()">顯示開發者模式</button>
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="continueAfterDeveloperModeRequired('enable')">請求啟用</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="cancelAfterDeveloperModeRequired()">取消</button>
             </div>
         </div>
