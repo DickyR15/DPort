@@ -7721,50 +7721,39 @@ function setLocationArrows() {
       });
     }
 
-function continueAfterDeveloperModeRequired() {
-    var selectedOptionValue = JSON.parse(document.getElementById('device').value);
-    var selectedDeviceIdentifier = selectedOptionValue.Identifier;
-    var selectedDeviceVersion = selectedOptionValue.ProductVersion;
-    var connectTextElement = document.getElementById('connectText');
-    var spinnerElement = document.getElementById('spinner');
-    console.log('正在啟用開發者模式… on: ', selectedDeviceIdentifier);
-
-    if (connectTextElement) {
-        connectTextElement.innerText = "正在啟用開發者模式…";
-        spinnerElement.style.display = 'inline-block'; // Hide the spinner
-    }
-
-    // Make an AJAX request to enable developer mode
-    fetch('/enable_developer_mode', {
-        method: 'POST',
-        headers: {
-            'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-            udid: selectedDeviceIdentifier,
-        }),
-    })
-    .then(response => response.json())
-    .then(data => {
-        console.log('post enable dev mode fetch data: ', data);
-        if (data.success) {
-            // Developer mode enabled successfully
-            connectDevice();
-        } else if (data.error) {
-            // Handle the error, e.g., display an alert or take appropriate action
-            showAlertOrModal(data.error);
+async function continueAfterDeveloperModeRequired(action = 'reveal') {
+    const button = document.getElementById('connectButton');
+    const status = document.getElementById('connectText');
+    const spinner = document.getElementById('spinner');
+    try {
+        const device = JSON.parse(document.getElementById('device').value);
+        if (status) status.innerText = '正在處理開發者模式……';
+        if (spinner) spinner.style.display = 'inline-block';
+        if (button) button.disabled = true;
+        const response = await fetch(action === 'enable' ? '/enable_developer_mode' : '/reveal_developer_mode', {
+            method: 'POST',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({udid: device.Identifier})
+        });
+        const data = await response.json();
+        if (!response.ok || !data.success) {
+            showAlertOrModal(data.error || '無法處理開發者模式，請重新連接裝置。');
+        } else if (data.enabled) {
+            displayToast('開發者模式已啟用，請重新連接裝置。');
+        } else if (data.restart_required) {
+            showAlertOrModal('已送出啟用請求。請等待 iPhone 重新啟動，解鎖並確認開發者模式，再按連接裝置。');
+        } else {
+            showAlertOrModal('已送出顯示開發者模式的請求。請重新開啟 iPhone 的設定 → 隱私權與安全性 → 開發者模式，啟用並重新啟動。保留鎖定密碼即可。完成後請重新連接裝置。');
         }
-    })
-    .catch(error => {
-        console.error('錯誤 enabling developer mode:', error);
-        // Handle the error, e.g., display an alert or take appropriate action
-        showAlertOrModal('錯誤 enabling developer mode.');
-    });
+    } catch (error) {
+        console.error(error);
+        showAlertOrModal('開發者模式操作失敗，請確認 USB 連線後再試。');
+    } finally {
+        if (status) status.innerText = '連接裝置';
+        if (spinner) spinner.style.display = 'none';
+        if (button) button.disabled = false;
+    }
 }
-
-
-
-
 
 
 // Function to cancel after developer mode is required
@@ -8003,11 +7992,7 @@ function continueAfterDeveloperModeRequired() {
                 </button>
             </div>
             <div class="modal-body">
-                <p>裝置目前已設定密碼。</p>
-                需要開啟「開發者模式」，目前無法完成連線。
-                <p>請暫時停用裝置密碼，並</p>
-                請處理完成後，再重新連接裝置。
-                <p>開啟開發者模式只需要進行一次。</p>
+                <p>請保留裝置鎖定密碼，使用 DPort 的「顯示開發者模式」功能，再於 iPhone 上確認啟用。</p>
             </div>
             <div class="modal-footer d-flex justify-content-center">
                 <button type="button" class="btn btn-secondary mx-auto" data-bs-dismiss="modal" >確定</button>
@@ -8046,14 +8031,12 @@ function continueAfterDeveloperModeRequired() {
                 </button>
             </div>
             <div class="modal-body">
-                <p>尚未啟用開發者模式</p>
-                DPort 將嘗試啟用開發者模式
-                <p>裝置將重新啟動</p>
-                OK to proceed<br>
-                Cancel to return home
+                <p>尚未啟用開發者模式。</p>
+                <p>若 iPhone 設定中找不到此選項，請先使用「顯示開發者模式」。也可以請求啟用，裝置可能重新啟動，仍須在手機上確認。</p>
             </div>
             <div class="modal-footer justify-content-center">
-                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="continueAfterDeveloperModeRequired()">確定</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="continueAfterDeveloperModeRequired()">顯示開發者模式</button>
+                <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="continueAfterDeveloperModeRequired('enable')">請求啟用</button>
                 <button type="button" class="btn btn-secondary" data-bs-dismiss="modal" onclick="cancelAfterDeveloperModeRequired()">取消</button>
             </div>
         </div>
