@@ -297,7 +297,7 @@ jobs:
           $v = '${{ steps.version.outputs.version }}'
           $repository = '${{ github.repository }}'
           $changeLogText = Get-Content -LiteralPath 'DPort_CHANGELOG.txt' -Raw
-          $changeLogPattern = "(?ms)^DPort[ 	]+$([regex]::Escape($v))[ 	]*\r?\n(?<body>.*?)(?=^DPort[ 	]+\d+\.\d+\.\d+(?:[ 	]+[^\r\n]*)?[ 	]*$|\z)"
+          $changeLogPattern = "(?ms)^DPort[ \t]+$([regex]::Escape($v))[ \t]*\r?\n(?<body>.*?)(?=^DPort[ \t]+\d+\.\d+\.\d+(?:[ \t]+[^\r\n]*)?[ \t]*\r?$|\z)"
           $changeLogMatch = [regex]::Match($changeLogText, $changeLogPattern)
           if (-not $changeLogMatch.Success) { throw "DPort_CHANGELOG.txt has no section for v$v." }
           $changeLogBody = $changeLogMatch.Groups['body'].Value.Trim()
