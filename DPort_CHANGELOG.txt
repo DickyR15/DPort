@@ -1,3 +1,10 @@
+DPort 7.0.2
+
+- 更新 Windows 建置相依套件 pymobiledevice3 至 11.83.0。
+- 維持 Python 3.14.8 建置環境。
+- 保留現有 USB 連線、顯示開發者模式、定位模擬、GPX 與 Windows 自動更新功能；不加入 Wi-Fi 研究版功能。
+- 發布流程維持原始碼檢查、Windows 打包、啟動與原生模組 Smoke Test，以及 SHA-256 完整性校驗。
+
 DPort 7.0.1
 
 - 更新建置相依套件 pymobiledevice3 至 11.72.1。
