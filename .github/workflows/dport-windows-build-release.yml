@@ -25,7 +25,7 @@ jobs:
       skip_build: ${{ steps.check.outputs.skip_build }}
     steps:
       - name: Checkout source for version-aware push preflight
-        if: ${{ github.event_name == 'push' && github.ref_type == 'branch' }}
+        if: ${{ github.event_name == 'push' }}
         uses: actions/checkout@v5
         with:
           ref: ${{ github.sha }}
@@ -66,12 +66,11 @@ jobs:
             exit 0
           fi
 
-          expected_exe="DPort-${RELEASE_TAG#v}.exe"
-          if jq -e --arg exe "$expected_exe" '
-            .draft == false and
-            ([.assets[].name] as $names |
-              [$exe, "\($exe).sha256", "DPort-Updater.exe", "DPort-Updater.exe.sha256"] as $expected |
-              all($expected[]; . as $name | ($names | index($name)) != null))
+          expected_assets="$(python3 scripts/release_assets.py "${RELEASE_TAG#v}")"
+          if jq -e --argjson expected "$expected_assets" '
+            .draft == false and .prerelease == false and
+            (([.assets[].name] | sort) == ($expected | sort)) and
+            all(.assets[]; .size > 0 and .state == "uploaded")
           ' <<< "$release_json" >/dev/null; then
             echo "skip_build=true" >> "$GITHUB_OUTPUT"
             echo "Release ${RELEASE_TAG} is already published with all required assets; skipping duplicate release build."
@@ -194,6 +193,8 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name DPort-Updater --icon "${{ steps.icon.outputs.path }}" --collect-all certifi --hidden-import importlib.metadata src/dport_updater_helper.py
           if ($LASTEXITCODE -ne 0) { throw 'Failed to build DPort-Updater.exe.' }
           if (-not (Test-Path 'dist\DPort-Updater.exe')) { throw 'DPort-Updater.exe missing.' }
+          python scripts/verify_embedded_updater.py prepare dist/DPort-Updater.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare embedded updater checksum.' }
 
       - name: Generate Windows version metadata
         shell: pwsh
@@ -227,10 +228,16 @@ jobs:
         run: |
           $v = '${{ steps.version.outputs.version }}'
           if (Test-Path dist\DPort-$v.exe) { Remove-Item dist\DPort-$v.exe -Force }
-          $args = @('--noconfirm','--clean','--onefile','--windowed','--name',("DPort-$v"),'--icon',"${{ steps.icon.outputs.path }}",'--collect-all','pymobiledevice3','--collect-all','pytun_pmd3','--collect-all','pyimg4','--collect-all','inquirer3','--copy-metadata','pymobiledevice3','--copy-metadata','pyimg4','--copy-metadata','readchar','--hidden-import','pymobiledevice3.remote.userspace_tunnel','--hidden-import','pymobiledevice3.services.dvt.instruments.dvt_provider','--hidden-import','pymobiledevice3.services.dvt.instruments.location_simulation','--hidden-import','pymobiledevice3.usbmux','--hidden-import','dport_release_updater','--hidden-import','dport_version','--add-data','src/templates;templates','--add-binary','dist/DPort-Updater.exe;dport_updater','--version-file','version_info.generated.txt','src/main.py')
+          $args = @('--noconfirm','--clean','--onefile','--windowed','--name',("DPort-$v"),'--icon',"${{ steps.icon.outputs.path }}",'--collect-all','pymobiledevice3','--collect-all','pytun_pmd3','--collect-all','pyimg4','--collect-all','inquirer3','--copy-metadata','pymobiledevice3','--copy-metadata','pyimg4','--copy-metadata','readchar','--hidden-import','pymobiledevice3.remote.userspace_tunnel','--hidden-import','pymobiledevice3.services.dvt.instruments.dvt_provider','--hidden-import','pymobiledevice3.services.dvt.instruments.location_simulation','--hidden-import','pymobiledevice3.usbmux','--hidden-import','dport_release_updater','--hidden-import','dport_version','--add-data','src/templates;templates','--add-data','dist/DPort-Updater.exe;dport_updater','--add-data','dist/DPort-Updater.exe.sha256;dport_updater','--version-file','version_info.generated.txt','src/main.py')
           python -m PyInstaller @args
           if ($LASTEXITCODE -ne 0) { throw "Failed to build DPort-$v.exe." }
           if (-not (Test-Path "dist\DPort-$v.exe")) { throw "DPort-$v.exe missing." }
+
+      - name: Verify embedded updater archive
+        shell: pwsh
+        run: |
+          python scripts/verify_embedded_updater.py verify "dist/DPort-${{ steps.version.outputs.version }}.exe" dist/DPort-Updater.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded updater archive verification failed.' }
 
       - name: Verify Windows GUI executables
         shell: pwsh
@@ -316,6 +323,17 @@ jobs:
             gh api --method POST "repos/$repository/git/refs" -f "ref=refs/tags/$tag" -f "sha=${{ github.sha }}" | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Failed to create tag $tag at the exact source commit used for this build." }
           }
+          $assetJson = python scripts/release_assets.py $v
+          if ($LASTEXITCODE -ne 0) { throw "Invalid release asset policy for $v." }
+          $assetNames = @($assetJson | ConvertFrom-Json)
+          if ($assetNames.Count -notin @(2,4)) { throw "Invalid release asset count for $v." }
+          $downloadNotes = ($assetNames | ForEach-Object { '- `{0}`' -f $_ }) -join "`n"
+          $downloadGuidance = "一般使用者只需要下載 DPort-$v.exe。"
+          if ($assetNames.Count -eq 4) {
+            $downloadGuidance += " 另外兩個更新工具附件是舊版自動更新使用，不需要手動下載。"
+          } else {
+            $downloadGuidance += " 更新工具已內嵌於主程式。"
+          }
           # Write one clean, stable release-notes layout.
           # Do not append to the existing body, otherwise reruns would duplicate sections.
           $notes = @"
@@ -340,10 +358,9 @@ jobs:
 
           ## 📦 下載
 
-          - `DPort-$v.exe`
-          - `DPort-$v.exe.sha256`
-          - `DPort-Updater.exe`
-          - `DPort-Updater.exe.sha256`
+          $downloadGuidance
+
+          $downloadNotes
 
           ## 📚 原始碼
 
@@ -393,12 +410,19 @@ jobs:
           # Find a draft by listing releases, because the tag is created only after the build succeeds.
           $releaseList = gh api --paginate "repos/$repository/releases?per_page=100" | ConvertFrom-Json
           $release = @($releaseList | Where-Object { $_.tag_name -eq $tag } | Select-Object -First 1) | Select-Object -First 1
-          $assetFiles = @(
-            [pscustomobject]@{ Name = "DPort-$v.exe"; Path = (Join-Path $PWD "dist\DPort-$v.exe") },
-            [pscustomobject]@{ Name = "DPort-$v.exe.sha256"; Path = (Join-Path $PWD "dist\DPort-$v.exe.sha256") },
-            [pscustomobject]@{ Name = 'DPort-Updater.exe'; Path = (Join-Path $PWD 'dist\DPort-Updater.exe') },
-            [pscustomobject]@{ Name = 'DPort-Updater.exe.sha256'; Path = (Join-Path $PWD 'dist\DPort-Updater.exe.sha256') }
-          )
+          $assetFiles = @($assetNames | ForEach-Object {
+            [pscustomobject]@{ Name = $_; Path = (Join-Path $PWD "dist\$_") }
+          })
+          foreach ($assetFile in $assetFiles) {
+            if (-not (Test-Path -LiteralPath $assetFile.Path -PathType Leaf) -or (Get-Item -LiteralPath $assetFile.Path).Length -le 0) {
+              throw "Release asset missing or empty: $($assetFile.Name)"
+            }
+          }
+          if ($null -ne $release) {
+            $existingNames = @($release.assets | ForEach-Object { $_.name })
+            $unexpectedNames = @($existingNames | Where-Object { $_ -notin $assetNames })
+            if ($unexpectedNames.Count -ne 0) { throw "Unexpected existing assets for $tag; refusing to modify release: $unexpectedNames" }
+          }
 
           if ($null -eq $release) {
             # gh release create publishes only after its assets have been uploaded.
@@ -430,7 +454,7 @@ jobs:
 
             $uploadedAssets = gh api "repos/$repository/releases/$releaseId/assets?per_page=100" | ConvertFrom-Json
             foreach ($assetFile in $assetFiles) {
-              if (-not (@($uploadedAssets | Where-Object { $_.name -eq $assetFile.Name }).Count -gt 0)) {
+              if (-not (@($uploadedAssets | Where-Object { $_.name -eq $assetFile.Name -and $_.size -gt 0 -and $_.state -eq 'uploaded' }).Count -eq 1)) {
                 throw "Release asset missing after upload: $($assetFile.Name)"
               }
             }
@@ -445,6 +469,15 @@ jobs:
             } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $releasePayloadPath -Encoding utf8NoBOM
             gh api --method PATCH "repos/$repository/releases/$releaseId" --input $releasePayloadPath | Out-Null
             if ($LASTEXITCODE -ne 0) { throw "Failed to publish release $tag after all assets were verified." }
+          }
+
+          $publishedReleaseJson = gh api "repos/$repository/releases/tags/$tag"
+          if ($LASTEXITCODE -ne 0) { throw "Cannot verify published release $tag." }
+          $publishedRelease = $publishedReleaseJson | ConvertFrom-Json
+          $publishedNames = @($publishedRelease.assets | ForEach-Object { $_.name })
+          $diff = @(Compare-Object -ReferenceObject ($assetNames | Sort-Object) -DifferenceObject ($publishedNames | Sort-Object))
+          if ($publishedRelease.draft -or $publishedRelease.prerelease -or $diff.Count -ne 0 -or @($publishedRelease.assets | Where-Object { $_.size -le 0 -or $_.state -ne 'uploaded' }).Count -ne 0) {
+            throw "Published release $tag does not match the expected asset policy."
           }
 
           $releases = gh api --paginate "repos/${{ github.repository }}/releases?per_page=100" | ConvertFrom-Json
@@ -476,4 +509,4 @@ jobs:
           # - Release builds run only from version tags or an explicit existing tag.
           # - The checkout is the exact tag; no generated source package is used.
           # - GitHub's automatic Source code (zip/tar.gz) is the canonical source distribution.
-          # - Release assets contain only the DPort executable, updater, and SHA-256 files.
+          # - Public assets follow scripts/release_assets.py: four through 7.0.3, two from 7.0.4.

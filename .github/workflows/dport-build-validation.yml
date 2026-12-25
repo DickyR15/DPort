@@ -104,6 +104,8 @@ jobs:
           python -m PyInstaller --noconfirm --clean --onefile --windowed --name DPort-Updater --icon "${{ steps.icon.outputs.path }}" --collect-all certifi --hidden-import importlib.metadata src/dport_updater_helper.py
           if ($LASTEXITCODE -ne 0) { throw 'Failed to build DPort-Updater.exe.' }
           if (-not (Test-Path 'dist\DPort-Updater.exe')) { throw 'DPort-Updater.exe missing.' }
+          python scripts/verify_embedded_updater.py prepare dist/DPort-Updater.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Failed to prepare embedded updater checksum.' }
 
       - name: Build DPort
         shell: pwsh
@@ -127,13 +129,20 @@ jobs:
             '--hidden-import','dport_release_updater',
             '--hidden-import','dport_version',
             '--add-data','src/templates;templates',
-            '--add-binary','dist/DPort-Updater.exe;dport_updater',
+            '--add-data','dist/DPort-Updater.exe;dport_updater',
+            '--add-data','dist/DPort-Updater.exe.sha256;dport_updater',
             '--version-file','version_info.generated.txt',
             'src/main.py'
           )
           python -m PyInstaller @args
           if ($LASTEXITCODE -ne 0) { throw "Failed to build DPort-$v.exe." }
           if (-not (Test-Path "dist\DPort-$v.exe")) { throw "DPort-$v.exe missing." }
+
+      - name: Verify embedded updater archive
+        shell: pwsh
+        run: |
+          python scripts/verify_embedded_updater.py verify "dist/DPort-${{ steps.version.outputs.version }}.exe" dist/DPort-Updater.exe
+          if ($LASTEXITCODE -ne 0) { throw 'Embedded updater archive verification failed.' }
 
       - name: Verify GUI executables
         shell: pwsh

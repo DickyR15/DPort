@@ -20,7 +20,7 @@ GitHub Actions 會自動：
 6. 建立 GitHub Release
 7. 上傳 EXE 與 checksum
 
-使用者端只需要 DPort EXE，不需要 Python、pip 或 PyInstaller。
+使用者端只需要 DPort EXE，不需要 Python、pip 或 PyInstaller。7.0.3 是過渡版，保留舊版自動更新所需的 DPort-Updater.exe 與 SHA-256；7.0.4 起正式 Release 只公開主程式與對應 SHA-256。從 7.0.4 發布後仍停留在 7.0.2 以下的舊版需先手動升級一次。
 
 ## 手動觸發
 

@@ -13,6 +13,8 @@ import urllib.request
 from collections import Counter
 from pathlib import Path
 
+from release_assets import release_asset_names
+
 ROOT = Path(__file__).resolve().parents[1]
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -304,15 +306,12 @@ def audit_live_releases(tags: list[str]) -> list[str]:
             failures.append(f"Release {tag} is missing.")
             continue
         assets = {str(a.get("name")) for a in release.get("assets", [])}
-        expected = {
-            f"DPort-{tag[1:]}.exe",
-            f"DPort-{tag[1:]}.exe.sha256",
-            "DPort-Updater.exe",
-            "DPort-Updater.exe.sha256",
-        }
+        expected = set(release_asset_names(tag))
         missing = expected - assets
         if missing:
             failures.append(f"{tag} missing assets: {sorted(missing)}")
+        if len(expected) == 2 and assets != expected:
+            failures.append(f"{tag} unexpected assets: {sorted(assets - expected)}")
 
     return failures
 

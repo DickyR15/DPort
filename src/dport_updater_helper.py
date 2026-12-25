@@ -156,6 +156,7 @@ def _wait_for_new_version(version: str, port: int, timeout: int = 120) -> None:
 
 def _start_detached(exe: Path, arguments: list[str], restarted: bool = False) -> subprocess.Popen:
     env = os.environ.copy()
+    env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
     if restarted:
         env["DPORT_RESTARTED"] = "1"
     startupinfo = None
