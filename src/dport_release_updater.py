@@ -127,9 +127,9 @@ def _get_update_candidate(current: str) -> tuple[str, str, str, str] | None:
     assets = {str(a.get("name")): a for a in release.get("assets", [])}
     exe = assets.get(f"DPort-{tag}.exe")
     sha = assets.get(f"DPort-{tag}.exe.sha256")
-    helper = assets.get("DPort-Updater.exe")
-    helper_sha = assets.get("DPort-Updater.exe.sha256")
-    if not exe or not sha or not helper or not helper_sha:
+    # The helper is bundled with the running application. Future releases
+    # need only the application and its checksum.
+    if not exe or not sha or not exe.get("browser_download_url") or not sha.get("browser_download_url"):
         return None
 
     return (
@@ -252,12 +252,36 @@ def _download(url: str, destination: Path) -> None:
             out.write(chunk)
 
 
+def _copy_embedded_updater(destination: Path) -> None:
+    """Prepare the current application's helper outside the one-file extraction tree."""
+    bundle_root = getattr(sys, "_MEIPASS", None)
+    if not getattr(sys, "frozen", False) or not bundle_root:
+        raise RuntimeError("此版本未包含內嵌更新工具，請手動下載新版 DPort。")
+
+    bundled_dir = Path(bundle_root) / "dport_updater"
+    bundled_exe = bundled_dir / "DPort-Updater.exe"
+    bundled_sha = bundled_dir / "DPort-Updater.exe.sha256"
+    if not bundled_exe.is_file() or not bundled_sha.is_file():
+        raise RuntimeError("內嵌更新工具或 SHA-256 檔案遺失。")
+
+    expected = bundled_sha.read_text(encoding="ascii").strip().lower()
+    if not re.fullmatch(r"[0-9a-f]{64}", expected) or _sha256(bundled_exe) != expected:
+        raise RuntimeError("內嵌 DPort-Updater.exe SHA-256 驗證失敗。")
+    try:
+        shutil.copyfile(bundled_exe, destination)
+        if _sha256(destination) != expected:
+            raise RuntimeError("複製後的 DPort-Updater.exe SHA-256 驗證失敗。")
+    except Exception:
+        destination.unlink(missing_ok=True)
+        raise
+
+
 def request_update() -> dict[str, Any]:
     # Explicit user action only.
     # Full order:
     # 1) download DPort-<latest>.exe into C:\Windows\Temp\.dport-update
     # 2) verify its SHA-256
-    # 3) download + verify DPort-Updater.exe
+    # 3) copy + verify the bundled DPort-Updater.exe
     # 4) start the detached updater
     # 5) return; the /dport/update route shuts down DPort
     status = check_now()
@@ -270,9 +294,9 @@ def request_update() -> dict[str, Any]:
     if not exe_url:
         return {"ok": False, "state": "update_failed", "message": "找不到新版 DPort 安裝檔。"}
 
-    current_exe = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve()
-    if getattr(sys, "frozen", False):
-        current_exe = current_exe.parent / f"DPort-{VERSION}.exe"
+    if not getattr(sys, "frozen", False):
+        return {"ok": False, "state": "update_failed", "message": "原始碼執行模式不支援自動替換程式，請手動更新。"}
+    current_exe = Path(sys.executable).resolve()
 
     windows_temp = Path(os.environ.get("WINDIR", r"C:\Windows")) / "Temp"
     update_dir = windows_temp / ".dport-update"
@@ -294,9 +318,6 @@ def request_update() -> dict[str, Any]:
     new_exe = current_exe.parent / f"DPort-{latest}.exe"
     sha_file = update_dir / f"DPort-{latest}.exe.sha256"
     helper = update_dir / "DPort-Updater.exe"
-    helper_sha = update_dir / "DPort-Updater.exe.sha256"
-    helper_url = f"https://github.com/{REPO}/releases/download/v{latest}/DPort-Updater.exe"
-    helper_sha_url = f"https://github.com/{REPO}/releases/download/v{latest}/DPort-Updater.exe.sha256"
 
     try:
         _set_state(
@@ -321,14 +342,8 @@ def request_update() -> dict[str, Any]:
         if actual_exe != expected_exe:
             raise RuntimeError(f"DPort-{latest}.exe SHA-256 驗證失敗。")
 
-        # 3. Download and verify the standalone updater before EXIT.
-        _download(helper_url, helper)
-        _download(helper_sha_url, helper_sha)
-        helper_expected = helper_sha.read_text(
-            encoding="utf-8", errors="replace"
-        ).strip().split()[0].lower()
-        if _sha256(helper) != helper_expected:
-            raise RuntimeError("DPort-Updater.exe SHA-256 驗證失敗。")
+        # 3. Verify and copy the bundled helper before EXIT. No remote helper is needed.
+        _copy_embedded_updater(helper)
 
         # 4. Start standalone updater. It performs all post-EXIT file operations.
         port = os.environ.get("DPORT_PORT") or "54321"
@@ -366,6 +381,7 @@ def request_update() -> dict[str, Any]:
             stderr=subprocess.DEVNULL,
             creationflags=flags,
             close_fds=True,
+            env={**os.environ, "PYINSTALLER_RESET_ENVIRONMENT": "1"},
         )
 
         _set_state(

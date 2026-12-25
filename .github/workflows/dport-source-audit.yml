@@ -60,6 +60,12 @@ jobs:
           }
           if ($checked -lt 1) { throw 'No JavaScript blocks were checked.' }
 
+      - name: Test embedded updater and release asset policy
+        shell: pwsh
+        run: |
+          python -m unittest discover -s tests -p "test_release_updater.py" -v
+          if ($LASTEXITCODE -ne 0) { throw 'Updater regression tests failed.' }
+
       - name: Run full source and release audit
         shell: pwsh
         env:
