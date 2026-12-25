@@ -2,8 +2,6 @@
 
 **DPort** — Windows 版 iPhone 定位、位置模擬與 GPX 工具。
 
-目前版本：**DPort 7.0.1**。
-
 DPort 是一個以 Windows 為主要使用環境的 iPhone 裝置工具，提供透過 USB 與 iPhone 連線、定位控制、位置模擬及 GPX 相關功能。正式發行版本以單一可執行檔為主要使用方式，一般使用者不需要另外安裝 Python、pip、PyInstaller 或 pymobiledevice3。
 
 > **目前主版以 USB 功能為主，Wi-Fi 裝置連線功能不在此正式主版基底中。**
